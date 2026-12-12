@@ -49,7 +49,16 @@ with st.sidebar:
 
     st.markdown("---")
     st.subheader("Voice Settings")
-    voice_enabled = st.toggle("Speak replies aloud", value=True)
+    voice_mode = st.radio(
+        "Reply mode",
+        options=[
+            "Match input (voice → voice, text → text)",
+            "Always speak replies",
+            "Text only (mute voice)",
+        ],
+        index=0,
+    )
+    voice_enabled = voice_mode != "Text only (mute voice)"
     autoplay_voice = st.toggle("Auto-play voice reply", value=True, disabled=not voice_enabled)
     voice_label = st.selectbox(
         "Woman Voice",
@@ -63,8 +72,8 @@ with st.sidebar:
     st.caption("Powered by Groq (`ChatOpenAI` + Whisper) and Neural Edge TTS.")
 
 
-def generate_reply(user_text: str) -> None:
-    """Run one conversational turn, save memory, and optionally synthesize voice."""
+def generate_reply(user_text: str, from_voice: bool) -> None:
+    """Run one conversational turn, save memory, and synthesize voice when enabled for the input."""
     api_key, model_name = get_api_config()
     pending_history = trim_history(
         [*st.session_state.history, HumanMessage(content=user_text)]
@@ -83,7 +92,11 @@ def generate_reply(user_text: str) -> None:
     st.session_state.history = [*pending_history, AIMessage(content=reply)]
     reply_index = len(st.session_state.history) - 1
 
-    if voice_enabled:
+    should_speak = (
+        voice_mode == "Always speak replies"
+        or (voice_mode == "Match input (voice → voice, text → text)" and from_voice)
+    )
+    if should_speak:
         try:
             audio_bytes = synthesize_speech(reply, voice_id=selected_voice_id)
             if audio_bytes:
@@ -97,7 +110,9 @@ def generate_reply(user_text: str) -> None:
 # Render existing conversation messages (skip the SystemMessage).
 if len(st.session_state.history) == 1:
     with st.chat_message("assistant"):
-        st.write("Hi! I'm Sai Bot. Type a message or tap the microphone next to Send to talk with me.")
+        st.write(
+            "Hi! I'm Sai Bot. Type a message for a text reply, or tap the microphone next to Send for a voice reply."
+        )
 else:
     for idx, msg in enumerate(st.session_state.history[1:], start=1):
         role = "user" if isinstance(msg, HumanMessage) else "assistant"
@@ -141,7 +156,7 @@ if submission:
     combined_prompt = "\n".join(part for part in (typed_text, spoken_text) if part).strip()
     if combined_prompt:
         with st.spinner("Thinking..."):
-            generate_reply(combined_prompt)
+            generate_reply(combined_prompt, from_voice=bool(spoken_text))
         st.rerun()
     elif recorded_audio is not None:
         st.info("I couldn't hear any speech in that recording. Please try speaking again.")
