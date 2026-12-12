@@ -1,6 +1,5 @@
 """Streamlit web chat interface for Sai Bot with text and natural voice."""
 
-import hashlib
 import os
 
 from dotenv import load_dotenv
@@ -37,8 +36,6 @@ if "history" not in st.session_state:
     st.session_state.history = [SystemMessage(content=MASTER_PROMPT)]
 if "audio_replies" not in st.session_state:
     st.session_state.audio_replies = {}
-if "last_audio_hash" not in st.session_state:
-    st.session_state.last_audio_hash = None
 if "autoplay_index" not in st.session_state:
     st.session_state.autoplay_index = None
 
@@ -100,7 +97,7 @@ def generate_reply(user_text: str) -> None:
 # Render existing conversation messages (skip the SystemMessage).
 if len(st.session_state.history) == 1:
     with st.chat_message("assistant"):
-        st.write("Hi! I'm Sai Bot. Type a message or tap the microphone below to talk with me.")
+        st.write("Hi! I'm Sai Bot. Type a message or tap the microphone next to Send to talk with me.")
 else:
     for idx, msg in enumerate(st.session_state.history[1:], start=1):
         role = "user" if isinstance(msg, HumanMessage) else "assistant"
@@ -116,33 +113,35 @@ else:
                 if should_autoplay:
                     st.session_state.autoplay_index = None
 
-# Microphone input + text chat input
-mic_audio = st.audio_input("🎤 Speak to Sai Bot")
-text_prompt = st.chat_input("Ask Sai Bot anything...")
+# Chat input with integrated microphone button right next to Send
+submission = st.chat_input(
+    "Ask Sai Bot anything...",
+    accept_audio=True,
+    audio_sample_rate=16000,
+)
 
-if mic_audio is not None:
-    raw_bytes = mic_audio.getvalue()
-    audio_hash = hashlib.sha256(raw_bytes).hexdigest()
-    if audio_hash != st.session_state.last_audio_hash and len(raw_bytes) > 0:
-        st.session_state.last_audio_hash = audio_hash
-        api_key, _ = get_api_config()
-        if not api_key:
-            st.warning("GROQ_API_KEY is not set. Add it to your .env file or environment variables.")
-        else:
-            with st.spinner("Listening and thinking..."):
-                try:
-                    spoken_text = transcribe_audio(raw_bytes, api_key=api_key)
-                except Exception as exc:
-                    st.error(f"Could not transcribe audio: {exc}")
-                    spoken_text = ""
+if submission:
+    typed_text = (submission.text or "").strip() if hasattr(submission, "text") else str(submission).strip()
+    recorded_audio = getattr(submission, "audio", None)
+    spoken_text = ""
 
-            if spoken_text:
-                generate_reply(spoken_text)
-                st.rerun()
+    if recorded_audio is not None:
+        raw_bytes = recorded_audio.getvalue()
+        if raw_bytes:
+            api_key, _ = get_api_config()
+            if not api_key:
+                st.warning("GROQ_API_KEY is not set. Add it to your .env file or environment variables.")
             else:
-                st.info("I couldn't hear any speech in that recording. Please try speaking again.")
+                with st.spinner("Transcribing your voice..."):
+                    try:
+                        spoken_text = transcribe_audio(raw_bytes, api_key=api_key)
+                    except Exception as exc:
+                        st.error(f"Could not transcribe audio: {exc}")
 
-if text_prompt:
-    with st.spinner("Thinking..."):
-        generate_reply(text_prompt)
-    st.rerun()
+    combined_prompt = "\n".join(part for part in (typed_text, spoken_text) if part).strip()
+    if combined_prompt:
+        with st.spinner("Thinking..."):
+            generate_reply(combined_prompt)
+        st.rerun()
+    elif recorded_audio is not None:
+        st.info("I couldn't hear any speech in that recording. Please try speaking again.")
